@@ -55,6 +55,24 @@ permalink: /game/planegame
   }
   #warning.show { opacity:1; animation:blink .4s infinite alternate; }
   @keyframes blink { from{opacity:1} to{opacity:.3} }
+
+  /* ★ 小地图 */
+  #minimap-wrap {
+    position:absolute; top:150px; right:24px;
+    width:180px; height:180px;
+    border-radius:50%;
+    overflow:hidden;
+    background:rgba(8,20,32,.55);
+    border:1px solid rgba(125,249,255,.45);
+    box-shadow:0 0 18px rgba(125,249,255,.25), inset 0 0 20px rgba(0,0,0,.6);
+    backdrop-filter:blur(2px);
+  }
+  #minimap { display:block; width:180px; height:180px; }
+  .minimap-label {
+    position:absolute; top:150px; right:24px; width:180px;
+    text-align:center; font-size:10px; letter-spacing:3px;
+    opacity:.6; transform:translateY(-14px);
+  }
 </style>
 </head>
 <body>
@@ -72,6 +90,13 @@ permalink: /game/planegame
     <div class="health-bar"><div class="health-fill" id="health"></div></div>
     <div class="ammo-bar">导弹 <span id="ammoDots"></span></div>
   </div>
+
+  <!-- ★ 雷达小地图 -->
+  <div id="minimap-wrap">
+    <canvas id="minimap" width="360" height="360"></canvas>
+  </div>
+  <div class="minimap-label">RADAR</div>
+
   <div class="bottom-center">
     <span><span class="key">W/S</span>油门</span>
     <span><span class="key">A/D</span>转向</span>
@@ -259,7 +284,7 @@ engineGlow.position.set(0,0,4.5); plane.add(engineGlow);
 plane.position.set(0,30,0);
 scene.add(plane);
 
-// ================= 星空粒子（速度感）=================
+// ================= 星空粒子 =================
 const pCount=600;
 const pGeo=new THREE.BufferGeometry();
 const pPos=new Float32Array(pCount*3);
@@ -296,10 +321,9 @@ function createExplosion(pos, color=0xffaa33, count=40){
 const enemies=[];
 const enemyBullets=[];
 
-// ★ 敌机分散生成参数
-const SPAWN_MIN_DIST = 120;   // 与已有敌机的最小间距
-const SPAWN_RADIUS_MIN = 280; // 距玩家的最小距离
-const SPAWN_RADIUS_MAX = 520; // 距玩家的最大距离
+const SPAWN_MIN_DIST = 120;
+const SPAWN_RADIUS_MIN = 280;
+const SPAWN_RADIUS_MAX = 520;
 
 function createEnemy(){
   const g=new THREE.Group();
@@ -335,16 +359,14 @@ function createEnemy(){
   return g;
 }
 
-// ★ 核心：在玩家周围球壳上找一个分散的出生点
 function findSpawnPosition(baseAngle){
-  // 球坐标：方位角 + 极角，限制在玩家周围的上半球/侧向，避免正下方
   const yawOffset = baseAngle !== undefined ? baseAngle : Math.random() * Math.PI * 2;
-  const pitchAngle = (Math.random() * 0.7 - 0.35) * Math.PI; // 约 ±63° 俯仰范围
+  const pitchAngle = (Math.random() * 0.7 - 0.35) * Math.PI;
   const dist = SPAWN_RADIUS_MIN + Math.random() * (SPAWN_RADIUS_MAX - SPAWN_RADIUS_MIN);
 
   const dir = new THREE.Vector3(
     Math.sin(pitchAngle) * Math.cos(yawOffset),
-    Math.sin(pitchAngle) * Math.sin(yawOffset) * 0.6 + 0.25, // 略偏上
+    Math.sin(pitchAngle) * Math.sin(yawOffset) * 0.6 + 0.25,
     Math.cos(pitchAngle) * Math.cos(yawOffset)
   ).normalize();
 
@@ -353,7 +375,6 @@ function findSpawnPosition(baseAngle){
   return pos;
 }
 
-// ★ 检查候选点是否与已有敌机过近
 function isFarFromOthers(pos){
   for(const e of enemies){
     if(e.position.distanceTo(pos) < SPAWN_MIN_DIST) return false;
@@ -362,7 +383,6 @@ function isFarFromOthers(pos){
 }
 
 function spawnEnemy(baseAngle){
-  // 尝试多次找一个不扎堆的位置
   let pos = null;
   for(let attempt=0; attempt<12; attempt++){
     const candidate = findSpawnPosition(
@@ -373,25 +393,31 @@ function spawnEnemy(baseAngle){
       break;
     }
   }
-  if(!pos) pos = findSpawnPosition(baseAngle); // 兜底
+  if(!pos) pos = findSpawnPosition(baseAngle);
 
   const e=createEnemy();
   e.position.copy(pos);
 
-  // 出生时让机头大致指向玩家
   const toPlayer = plane.position.clone().sub(pos).normalize();
   e.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
   e.rotation.x = Math.asin(Math.max(-0.6, Math.min(0.6, toPlayer.y)));
 
   e.userData={
     hp:2,
-    speed:40+Math.random()*30,
+    // ★ 追击参数
+    maxSpeed: 55 + Math.random()*30,    // 追击时的最大速度
+    cruiseSpeed: 40 + Math.random()*20, // 巡航速度
+    accel: 25,                          // 加速度
+    currentSpeed: 40,
     fireCooldown:1+Math.random()*2,
-    turnRate:0.8+Math.random()*0.5,
+    turnRate:1.0+Math.random()*0.7,     // 转向速率略提高，便于追人
     wobble:Math.random()*Math.PI*2,
-    // ★ 分散游走相位，避免同步
     driftPhase: Math.random()*Math.PI*2,
-    driftFreq: 0.3 + Math.random()*0.5
+    driftFreq: 0.3 + Math.random()*0.5,
+    // ★ 状态机
+    state: 'chase',        // 'chase' | 'engage' | 'breakaway'
+    stateTimer: 0,
+    breakDir: new THREE.Vector3(0,1,0)
   };
   enemies.push(e);
 }
@@ -526,7 +552,8 @@ const ui={
   centerMsg:document.getElementById('center-msg'),
   flash:document.getElementById('flash'),
   lockIndicator:document.getElementById('lockIndicator'),
-  warning:document.getElementById('warning')
+  warning:document.getElementById('warning'),
+  minimap:document.getElementById('minimap')
 };
 
 function updateAmmoUI(){
@@ -553,6 +580,143 @@ function flashScreen(color='#ff3355'){
 }
 
 updateAmmoUI();
+
+// ================= ★ 雷达小地图 =================
+const mmCtx = ui.minimap.getContext('2d');
+const MM_W = 360, MM_H = 360, MM_CX = MM_W/2, MM_CY = MM_H/2;
+const MM_RADIUS_PX = 170;      // 圆形雷达半径（像素）
+const MM_RANGE_WORLD = 600;    // 雷达覆盖的世界半径（单位）
+
+function drawMinimap(){
+  const ctx = mmCtx;
+  ctx.clearRect(0,0,MM_W,MM_H);
+
+  // 圆形裁剪
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(MM_CX, MM_CY, MM_RADIUS_PX, 0, Math.PI*2);
+  ctx.clip();
+
+  // 背景
+  const bg = ctx.createRadialGradient(MM_CX,MM_CY,10,MM_CX,MM_CY,MM_RADIUS_PX);
+  bg.addColorStop(0,'rgba(10,40,60,.55)');
+  bg.addColorStop(1,'rgba(4,16,26,.75)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0,0,MM_W,MM_H);
+
+  // 同心圆
+  ctx.strokeStyle = 'rgba(125,249,255,.18)';
+  ctx.lineWidth = 1;
+  for(let i=1;i<=3;i++){
+    ctx.beginPath();
+    ctx.arc(MM_CX, MM_CY, MM_RADIUS_PX*(i/3), 0, Math.PI*2);
+    ctx.stroke();
+  }
+
+  // 十字线
+  ctx.strokeStyle = 'rgba(125,249,255,.15)';
+  ctx.beginPath();
+  ctx.moveTo(MM_CX, MM_CY-MM_RADIUS_PX);
+  ctx.lineTo(MM_CX, MM_CY+MM_RADIUS_PX);
+  ctx.moveTo(MM_CX-MM_RADIUS_PX, MM_CY);
+  ctx.lineTo(MM_CX+MM_RADIUS_PX, MM_CY);
+  ctx.stroke();
+
+  // 世界坐标 → 雷达坐标（以玩家为中心，X 右、-Z 上）
+  const scale = MM_RADIUS_PX / MM_RANGE_WORLD;
+  const px = plane.position.x, pz = plane.position.z;
+  const toMap = (wx, wz) => ({
+    x: MM_CX + (wx - px) * scale,
+    y: MM_CY + (wz - pz) * scale
+  });
+
+  // 玩家朝向（雷达上箭头方向）
+  // plane 前进方向 (0,0,1) 经旋转后的 XZ 分量
+  const fwd = new THREE.Vector3(0,0,1).applyEuler(plane.rotation);
+  const fwdAngle = Math.atan2(fwd.x, fwd.z); // 注意：地图上 z 向下为正
+
+  // 敌机
+  for(const e of enemies){
+    if(!e.parent) continue;
+    const p = toMap(e.position.x, e.position.z);
+    const dx = p.x - MM_CX, dy = p.y - MM_CY;
+    const d = Math.hypot(dx, dy);
+    if(d > MM_RADIUS_PX) continue; // 超出雷达范围
+
+    // 敌机高度影响亮度（高亮=近）
+    const h = e.position.y;
+    const alpha = 0.55 + 0.45 * (1 - Math.min(1, Math.hypot(e.position.x-px, e.position.z-pz)/MM_RANGE_WORLD));
+
+    // 红点
+    ctx.fillStyle = `rgba(255,60,90,${alpha})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI*2);
+    ctx.fill();
+
+    // 外圈光晕
+    ctx.strokeStyle = `rgba(255,60,90,${alpha*0.6})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 7.5, 0, Math.PI*2);
+    ctx.stroke();
+
+    // 敌机朝向小线段
+    const eFwd = new THREE.Vector3(0,0,1).applyEuler(e.rotation);
+    const eAng = Math.atan2(eFwd.x, eFwd.z);
+    ctx.strokeStyle = `rgba(255,150,170,${alpha})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + Math.sin(eAng)*10, p.y + Math.cos(eAng)*10);
+    ctx.stroke();
+  }
+
+  // 玩家导弹（青色点）
+  for(const m of playerMissiles){
+    if(!m.mesh.parent) continue;
+    const p = toMap(m.mesh.position.x, m.mesh.position.z);
+    const d = Math.hypot(p.x-MM_CX, p.y-MM_CY);
+    if(d > MM_RADIUS_PX) continue;
+    ctx.fillStyle = 'rgba(0,230,255,.95)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.5, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // 玩家（中心三角箭头，指向朝向）
+  ctx.save();
+  ctx.translate(MM_CX, MM_CY);
+  // 让箭头朝向：世界 fwd 在雷达上投影方向
+  // 雷达 x=世界x, 雷达 y=世界z；fwd 向量 (fx, fz) → 角度 atan2(fx, fz)
+  ctx.rotate(Math.atan2(fwd.z, fwd.x) + Math.PI / 2);
+  ctx.fillStyle = '#7df9ff';
+  ctx.beginPath();
+  ctx.moveTo(0, -12);      // 机头
+  ctx.lineTo(8, 10);
+  ctx.lineTo(0, 6);
+  ctx.lineTo(-8, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.9)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore(); // clip
+
+  // 外边框（覆盖 clip 外）
+  ctx.strokeStyle = 'rgba(125,249,255,.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(MM_CX, MM_CY, MM_RADIUS_PX, 0, Math.PI*2);
+  ctx.stroke();
+
+  // 北向指示（雷达上方为世界 -Z）
+  ctx.fillStyle = 'rgba(125,249,255,.7)';
+  ctx.font = 'bold 16px Segoe UI, Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('N', MM_CX, 22);
+}
 
 // ================= 游戏状态 =================
 let speed=0.8, targetSpeed=0.8;
@@ -621,7 +785,7 @@ function animate(){
   const dt=Math.min(clock.getDelta(),0.05);
   const time=performance.now()*0.001;
 
-  if(gameOver){ renderer.render(scene,camera); return; }
+  if(gameOver){ renderer.render(scene,camera); drawMinimap(); return; }
 
   // --- 输入 ---
   if(keys.w) targetSpeed=Math.min(targetSpeed+0.03,2.2);
@@ -702,13 +866,12 @@ function animate(){
     ui.lockIndicator.classList.remove('locked');
   }
 
-  // --- 敌机生成（分散版）---
+  // --- 敌机生成 ---
   enemySpawnTimer+=dt;
   const spawnInterval=Math.max(0.8, 2.0 - score*0.03);
   const MAX_ENEMIES = 14;
   if(enemySpawnTimer>spawnInterval && enemies.length<MAX_ENEMIES){
     const batch = 1 + Math.floor(Math.random()*3);
-    // ★ 同批敌机用等分角度错开，避免挤在一起
     const baseAngle = Math.random() * Math.PI * 2;
     for(let k=0;k<batch && enemies.length<MAX_ENEMIES;k++){
       const offset = (k / batch) * Math.PI * 2;
@@ -717,45 +880,103 @@ function animate(){
     enemySpawnTimer=0;
   }
 
-  // --- 更新敌机 ---
+  // --- ★ 更新敌机（追击状态机）---
   for(let i=enemies.length-1;i>=0;i--){
     const e=enemies[i];
     if(!e.parent){ enemies.splice(i,1); continue; }
 
-    const toPlayer=plane.position.clone().sub(e.position);
-    const dist=toPlayer.length();
-    const targetDir=toPlayer.normalize();
+    const ud = e.userData;
+    ud.stateTimer -= dt;
 
-    const eForward=new THREE.Vector3(0,0,1).applyEuler(e.rotation);
-    const desiredAngle=Math.atan2(targetDir.x,targetDir.z);
-    let currentAngle=Math.atan2(eForward.x,eForward.z);
-    let angleDiff=desiredAngle-currentAngle;
-    while(angleDiff>Math.PI) angleDiff-=Math.PI*2;
-    while(angleDiff<-Math.PI) angleDiff+=Math.PI*2;
+    // 玩家速度（用于预测）
+    const playerVel = forward.clone().multiplyScalar(moveSpeed);
 
-    e.rotation.y+=Math.sign(angleDiff)*Math.min(Math.abs(angleDiff),e.userData.turnRate*dt);
+    const toPlayer = plane.position.clone().sub(e.position);
+    const dist = toPlayer.length();
 
-    const targetPitch=Math.atan2(targetDir.y, Math.sqrt(targetDir.x**2+targetDir.z**2));
-    e.rotation.x+=(targetPitch-e.rotation.x)*0.03;
+    // 状态切换
+    if(ud.state === 'chase' && dist < 160){
+      ud.state = 'engage';
+      ud.stateTimer = 3 + Math.random()*2;
+    } else if(ud.state === 'engage' && (dist < 35 || ud.stateTimer <= 0)){
+      // 近身或超时 → 脱离一次
+      ud.state = 'breakaway';
+      ud.stateTimer = 1.5 + Math.random()*1.0;
+      // 选择一个侧向+向上的脱离方向
+      const side = new THREE.Vector3(1,0,0).applyEuler(e.rotation);
+      const up = new THREE.Vector3(0,1,0).applyEuler(e.rotation);
+      ud.breakDir.copy(side).multiplyScalar(Math.random()>0.5?1:-1)
+        .add(up.clone().multiplyScalar(0.5 + Math.random()*0.8))
+        .normalize();
+    } else if(ud.state === 'breakaway' && ud.stateTimer <= 0){
+      ud.state = 'chase';
+    }
 
-    const eMove=new THREE.Vector3(0,0,1).applyEuler(e.rotation);
-    e.position.add(eMove.multiplyScalar(e.userData.speed*dt));
+    // 目标点（带前置量预测）
+    let targetPos;
+    if(ud.state === 'chase' || ud.state === 'engage'){
+      // 预测玩家 0.6~1.0s 后的位置
+      const leadT = Math.min(1.0, dist / Math.max(1, ud.maxSpeed));
+      const playerPred = plane.position.clone().add(playerVel.clone().multiplyScalar(leadT * 0.7));
+      targetPos = playerPred;
+    } else {
+      // 脱离：朝侧上方一个固定方向飞
+      targetPos = e.position.clone().add(ud.breakDir.clone().multiplyScalar(80));
+    }
 
-    // ★ 分散游走：每个敌机用自己的相位和频率做小范围漂移
-    e.userData.wobble+=dt*5;
-    const drift = Math.sin(time * e.userData.driftFreq + e.userData.driftPhase) * dt * 2;
-    e.position.y += Math.sin(e.userData.wobble)*dt*2 + drift;
-    e.position.x += Math.cos(time * e.userData.driftFreq * 0.7 + e.userData.driftPhase) * dt * 1.5;
+    // 计算期望方向（世界空间）
+    const desiredDir = targetPos.clone().sub(e.position).normalize();
+
+    // 转向（YXZ 顺序下：先算 yaw、再算 pitch）
+    const currentFwd = new THREE.Vector3(0,0,1).applyEuler(e.rotation);
+    // yaw
+    const desiredYaw = Math.atan2(desiredDir.x, desiredDir.z);
+    const currentYawE = Math.atan2(currentFwd.x, currentFwd.z);
+    let yawDiff = desiredYaw - currentYawE;
+    while(yawDiff > Math.PI) yawDiff -= Math.PI*2;
+    while(yawDiff < -Math.PI) yawDiff += Math.PI*2;
+
+    const yawStep = Math.sign(yawDiff) * Math.min(Math.abs(yawDiff), ud.turnRate * dt * (ud.state==='breakaway'?1.6:1));
+    e.rotation.y += yawStep;
+
+    // pitch：期望俯仰角 = 方向向量在竖直平面的角度
+    const desiredPitch = Math.atan2(desiredDir.y, Math.sqrt(desiredDir.x**2 + desiredDir.z**2));
+    const pitchDiff = desiredPitch - e.rotation.x;
+    const pitchStep = Math.sign(pitchDiff) * Math.min(Math.abs(pitchDiff), ud.turnRate * dt * 0.8 * (ud.state==='breakaway'?1.5:1));
+    e.rotation.x += pitchStep;
+
+    // 速度调节：远时全速追，近时稍微收一点
+    let targetSpd;
+    if(ud.state === 'chase') targetSpd = ud.maxSpeed;
+    else if(ud.state === 'engage') targetSpd = ud.cruiseSpeed * 0.9;
+    else targetSpd = ud.maxSpeed * 0.85; // breakaway
+    ud.currentSpeed += (targetSpd - ud.currentSpeed) * Math.min(1, dt*1.5);
+    // 自适应：如果玩家比敌机快且敌机在追，则略微提高上限
+    if(ud.state === 'chase' && dist > 300) ud.currentSpeed = Math.min(ud.maxSpeed*1.15, ud.currentSpeed);
+
+    // 前移
+    const eMove = new THREE.Vector3(0,0,1).applyEuler(e.rotation);
+    e.position.add(eMove.multiplyScalar(ud.currentSpeed * dt));
+
+    // 抖动 + 分散漂移
+    ud.wobble += dt*5;
+    const drift = Math.sin(time * ud.driftFreq + ud.driftPhase) * dt * 2;
+    e.position.y += Math.sin(ud.wobble)*dt*2 + drift;
+    e.position.x += Math.cos(time * ud.driftFreq * 0.7 + ud.driftPhase) * dt * 1.5;
+
+    // 高度限制（避免钻地或飞太高）
+    if(e.position.y < 10) e.position.y = 10;
+    if(e.position.y > 290) e.position.y = 290;
 
     // 开火
-    e.userData.fireCooldown-=dt;
-    if(e.userData.fireCooldown<=0 && dist<350){
+    ud.fireCooldown -= dt;
+    if(ud.fireCooldown <= 0 && dist < 350 && ud.state !== 'breakaway'){
       enemyFire(e);
-      e.userData.fireCooldown=1.5+Math.random()*1.5;
+      ud.fireCooldown = 1.4 + Math.random()*1.4;
     }
 
     // 碰撞
-    if(dist<8){
+    if(dist < 8){
       health-=25;
       flashScreen('#ff0000');
       playSound('hit');
@@ -904,6 +1125,9 @@ function animate(){
   else ui.health.style.background='linear-gradient(90deg,#ff2244,#ff6688)';
 
   renderer.render(scene,camera);
+
+  // ★ 每帧绘制雷达
+  drawMinimap();
 }
 
 function endGame(){
@@ -924,7 +1148,6 @@ function endGame(){
 animate();
 showCenter('准备起飞','击落敌机 保护自己','2000');
 
-// 开局以等分角度分散生成 5 架
 for(let i=0;i<5;i++){
   setTimeout(()=>spawnEnemy((i/5)*Math.PI*2), 800 + i*350);
 }
