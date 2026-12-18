@@ -3,4 +3,4 @@ layout: default
 title: "GAME"
 permalink: /game
 ---
-[Plane Game](https://www.baidu.com "3D空战")
+[3D空战](https://xianrui2015.github.io/game/planegame)
