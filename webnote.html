@@ -77,11 +77,49 @@ permalink: /webnote
   }
   .setup input:focus { border-color: #58a6ff; }
   .hidden { display: none; }
+
+  /* 调试面板样式 */
+  .debug-panel {
+    margin-top: 16px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    color: #8b949e;
+    max-height: 200px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .debug-panel .log-line {
+    padding: 2px 0;
+    border-bottom: 1px solid #21262d;
+  }
+  .debug-panel .log-line:last-child { border-bottom: none; }
+  .debug-panel .log-time { color: #58a6ff; margin-right: 8px; }
+  .debug-panel .log-ok { color: #7ee787; }
+  .debug-panel .log-err { color: #f85149; }
+  .debug-panel .log-info { color: #79c0ff; }
+  .debug-panel .log-warn { color: #d29922; }
+  .debug-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+    padding: 6px 0;
+    border-top: 1px solid #21262d;
+  }
+  .debug-toggle button {
+    padding: 2px 10px;
+    font-size: 0.75rem;
+  }
 </style>
 </head>
 <body>
 <div class="app">
-  <h1>📝 云便签</h1>
+  <h1>📝 云便签（Gist）<span style="font-size:0.7rem; color:#8b949e; margin-left:8px;"></span></h1>
 
   <div id="setupPanel" class="setup">
     <label>GitHub Personal Access Token（只需 gist 权限）</label>
@@ -108,6 +146,15 @@ permalink: /webnote
     </div>
     <p class="meta" id="gistInfo"></p>
   </div>
+
+  <!-- 调试面板 -->
+  <div class="debug-toggle">
+    <span style="font-size:0.8rem; color:#8b949e;">日志</span>
+    <button id="debugToggleBtn">隐藏 / 显示</button>
+  </div>
+  <div id="debugPanel" class="debug-panel" style="display:none;">
+    <!-- 日志动态插入 -->
+  </div>
 </div>
 
 <script>
@@ -117,8 +164,8 @@ permalink: /webnote
   const EMPTY_PLACEHOLDER = '`';
 
   // --- 默认凭据（当用户输入 SSNB 时使用）---
-  const DEFAULT_TOKEN = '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';
-  const DEFAULT_GIST_ID = '4e11192e441188d66a61807e62222ae5';
+  const DEFAULT_TOKEN = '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';
+  const DEFAULT_GIST_ID = '5f0d657a7058f0e7a0778c5813ee57e0';
 
   const setupPanel = document.getElementById('setupPanel');
   const editorPanel = document.getElementById('editorPanel');
@@ -133,6 +180,8 @@ permalink: /webnote
   const statusBar = document.getElementById('statusBar');
   const gistInfo = document.getElementById('gistInfo');
   const tabsBar = document.getElementById('tabsBar');
+  const debugPanel = document.getElementById('debugPanel');
+  const debugToggleBtn = document.getElementById('debugToggleBtn');
 
   let token = localStorage.getItem('gist_note_token') || '';
   let gistId = localStorage.getItem('gist_note_id') || '';
@@ -145,6 +194,40 @@ permalink: /webnote
     if (!b.dataset.label) b.dataset.label = b.textContent;
   });
 
+  // ---------- 调试日志工具 ----------
+  function log(message, type = 'info') {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+    const line = document.createElement('div');
+    line.className = 'log-line log-' + type;
+    line.innerHTML = `<span class="log-time">${timeStr}</span>${escapeHtml(message)}`;
+    debugPanel.appendChild(line);
+    // 自动滚动到底部
+    debugPanel.scrollTop = debugPanel.scrollHeight;
+    // 同时输出到控制台
+    const consoleMethod = type === 'err' ? 'error' : (type === 'warn' ? 'warn' : 'log');
+    console[consoleMethod]('[云便签] ' + message);
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  // 初始调试日志
+  log('日志面板已就绪', 'info');
+  log(`当前 Token 状态: ${token ? '已保存' : '未保存'}`, 'info');
+  log(`当前 Gist ID: ${gistId || '无'}`, 'info');
+
+  // 调试面板显示/隐藏
+  debugToggleBtn.addEventListener('click', () => {
+    const isHidden = debugPanel.style.display === 'none';
+    debugPanel.style.display = isHidden ? 'block' : 'none';
+    log('调试面板' + (isHidden ? '已显示' : '已隐藏'), 'info');
+  });
+
+  // 将关键操作包装成带日志的版本
   function setLoading(btn, loading) {
     btn.disabled = loading;
     btn.textContent = loading ? '处理中…' : btn.dataset.label;
@@ -155,13 +238,19 @@ permalink: /webnote
     statusBar.className = 'status ' + type;
     clearTimeout(showStatus._t);
     showStatus._t = setTimeout(() => { statusBar.className = 'status'; }, 3000);
+    // 状态消息也记录到调试日志
+    const logType = type === 'err' ? 'err' : (type === 'ok' ? 'ok' : 'info');
+    log(`状态[${type}]: ${msg}`, logType);
   }
 
   function init() {
+    log('初始化应用...', 'info');
     if (token && gistId) {
+      log('检测到已保存的凭据，进入编辑器', 'info');
       enterEditor();
       loadNote();
     } else {
+      log('未检测到完整凭据，显示设置面板', 'info');
       setupPanel.classList.remove('hidden');
       editorPanel.classList.add('hidden');
       if (token) tokenInput.value = token;
@@ -173,40 +262,55 @@ permalink: /webnote
     setupPanel.classList.add('hidden');
     editorPanel.classList.remove('hidden');
     gistInfo.textContent = 'Gist ID: ' + gistId;
+    log('进入编辑器界面', 'info');
   }
 
   async function connect() {
     let t = tokenInput.value.trim();
     let g = gistIdInput.value.trim();
 
+    log(`连接请求: token=${t ? '已填' : '未填'}, gistId=${g || '空'}`, 'info');
+
     // 特殊逻辑：如果 token 输入为 SSNB，则使用默认凭据
     if (t === 'SSNB') {
+      log('检测到 SSNB 关键词，使用内置默认凭据', 'warn');
       t = DEFAULT_TOKEN;
-      g = DEFAULT_GIST_ID;  // 强制使用默认 Gist ID（即使用户填了其他 ID 也覆盖）
-      // 同时更新输入框显示，让用户看到实际使用的值
+      g = DEFAULT_GIST_ID;
       tokenInput.value = t;
       gistIdInput.value = g;
       showStatus('已使用内置默认凭据', 'info');
+      log(`已替换为默认 Token (${t.slice(0, 10)}...) 和 Gist ID (${g})`, 'info');
     }
 
-    if (!t) { alert('请填写 Token'); return; }
+    if (!t) {
+      log('连接失败: Token 为空', 'err');
+      alert('请填写 Token');
+      return;
+    }
 
     setLoading(connectBtn, true);
+    log('开始连接...', 'info');
     try {
       if (g) {
+        log(`尝试访问已有 Gist: ${g}`, 'info');
         const res = await fetch(`${API}/${g}`, {
           headers: { Authorization: `Bearer ${t}`, Accept: 'application/vnd.github+json' }
         });
+        log(`响应状态: ${res.status} ${res.statusText}`, res.ok ? 'info' : 'err');
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          throw new Error(err.message || `HTTP ${res.status} 无法访问该 Gist`);
+          const errMsg = err.message || `HTTP ${res.status} 无法访问该 Gist`;
+          log(`Gist 访问失败: ${errMsg}`, 'err');
+          throw new Error(errMsg);
         }
         token = t; gistId = g;
         localStorage.setItem('gist_note_token', token);
         localStorage.setItem('gist_note_id', gistId);
+        log('凭据已保存到 localStorage', 'ok');
         enterEditor();
         await loadNote();
       } else {
+        log('Gist ID 为空，尝试创建新 Gist', 'info');
         const res = await fetch(API, {
           method: 'POST',
           headers: {
@@ -220,11 +324,15 @@ permalink: /webnote
             files: { [`${FILE_PREFIX}1.txt`]: { content: EMPTY_PLACEHOLDER } }
           })
         });
+        log(`创建响应状态: ${res.status} ${res.statusText}`, res.ok ? 'info' : 'err');
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          throw new Error(err.message || `HTTP ${res.status} 创建 Gist 失败`);
+          const errMsg = err.message || `HTTP ${res.status} 创建 Gist 失败`;
+          log(`创建 Gist 失败: ${errMsg}`, 'err');
+          throw new Error(errMsg);
         }
         const data = await res.json();
+        log(`新 Gist 创建成功: ${data.id}`, 'ok');
         token = t; gistId = data.id;
         localStorage.setItem('gist_note_token', token);
         localStorage.setItem('gist_note_id', gistId);
@@ -237,22 +345,31 @@ permalink: /webnote
         showStatus('已创建新 Gist', 'ok');
       }
     } catch (e) {
+      log(`连接异常: ${e.message}`, 'err');
       showStatus(e.message, 'err');
     } finally {
       setLoading(connectBtn, false);
+      log('连接流程结束', 'info');
     }
   }
 
   async function loadNote() {
-    if (!token || !gistId) return;
+    if (!token || !gistId) {
+      log('loadNote 被调用但缺少 token 或 gistId', 'warn');
+      return;
+    }
     setLoading(loadBtn, true);
+    log(`开始从 Gist 加载: ${gistId}`, 'info');
     try {
       const res = await fetch(`${API}/${gistId}`, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' }
       });
+      log(`加载响应状态: ${res.status} ${res.statusText}`, res.ok ? 'info' : 'err');
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || `HTTP ${res.status} 读取失败`);
+        const errMsg = err.message || `HTTP ${res.status} 读取失败`;
+        log(`加载失败: ${errMsg}`, 'err');
+        throw new Error(errMsg);
       }
       const data = await res.json();
       const files = data.files || {};
@@ -264,8 +381,11 @@ permalink: /webnote
           return na - nb;
         });
 
+      log(`找到 ${names.length} 个便签文件: ${names.join(', ') || '无'}`, 'info');
+
       if (names.length === 0) {
         notes = [{ name: `${FILE_PREFIX}1.txt`, content: '' }];
+        log('未找到便签文件，创建默认便签', 'warn');
       } else {
         notes = names.map(n => {
           let c = files[n].content || '';
@@ -277,8 +397,10 @@ permalink: /webnote
       deletedFiles = [];
       renderTabs();
       noteArea.value = notes[0].content;
+      log(`加载完成，共 ${notes.length} 个便签页`, 'ok');
       showStatus('已从 Gist 加载 ' + notes.length + ' 个便签页', 'ok');
     } catch (e) {
+      log(`加载异常: ${e.message}`, 'err');
       showStatus(e.message, 'err');
     } finally {
       setLoading(loadBtn, false);
@@ -288,8 +410,12 @@ permalink: /webnote
   async function fetchWithRetry(url, options, retries = 2) {
     for (let i = 0; i <= retries; i++) {
       try {
-        return await fetch(url, options);
+        log(`fetch 尝试 ${i + 1}/${retries + 1}: ${url}`, 'info');
+        const res = await fetch(url, options);
+        log(`fetch 响应: ${res.status}`, res.ok ? 'info' : 'warn');
+        return res;
       } catch (e) {
+        log(`fetch 网络异常 (${i + 1}/${retries + 1}): ${e.message}`, 'warn');
         if (i === retries) throw e;
         await new Promise(r => setTimeout(r, 1000 * (i + 1)));
       }
@@ -297,10 +423,17 @@ permalink: /webnote
   }
 
   async function saveNote() {
-    if (saving) return;
-    if (!token || !gistId) return;
+    if (saving) {
+      log('保存操作被忽略：已有保存正在进行', 'warn');
+      return;
+    }
+    if (!token || !gistId) {
+      log('保存操作被忽略：缺少 token 或 gistId', 'warn');
+      return;
+    }
     saving = true;
     setLoading(saveBtn, true);
+    log('开始保存便签到 Gist...', 'info');
     try {
       notes[activeIndex].content = noteArea.value;
 
@@ -312,6 +445,9 @@ permalink: /webnote
         filesPayload[name] = null;
       });
 
+      log(`准备提交 ${notes.length} 个文件，删除 ${deletedFiles.length} 个文件`, 'info');
+      log(`payload 文件列表: ${Object.keys(filesPayload).join(', ')}`, 'info');
+
       const res = await fetchWithRetry(`${API}/${gistId}`, {
         method: 'PATCH',
         headers: {
@@ -321,17 +457,23 @@ permalink: /webnote
         },
         body: JSON.stringify({ files: filesPayload })
       });
+      log(`保存响应状态: ${res.status} ${res.statusText}`, res.ok ? 'info' : 'err');
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || `HTTP ${res.status} 保存失败`);
+        const errMsg = err.message || `HTTP ${res.status} 保存失败`;
+        log(`保存失败: ${errMsg}`, 'err');
+        throw new Error(errMsg);
       }
       deletedFiles = [];
+      log(`保存成功，共 ${notes.length} 个便签页`, 'ok');
       showStatus('已保存 ' + notes.length + ' 个便签页到 Gist', 'ok');
     } catch (e) {
+      log(`保存异常: ${e.message}`, 'err');
       showStatus(e.message, 'err');
     } finally {
       saving = false;
       setLoading(saveBtn, false);
+      log('保存流程结束', 'info');
     }
   }
 
@@ -365,6 +507,7 @@ permalink: /webnote
     activeIndex = i;
     noteArea.value = notes[i].content;
     renderTabs();
+    log(`切换到便签 ${i + 1}`, 'info');
     showStatus('切换到便签 ' + (i + 1), 'info');
   }
 
@@ -379,11 +522,15 @@ permalink: /webnote
     activeIndex = notes.length - 1;
     noteArea.value = '';
     renderTabs();
+    log(`新建便签页: ${newName}，当前共 ${notes.length} 页`, 'ok');
     showStatus('已新建便签 ' + notes.length, 'ok');
   }
 
   function deleteNote(i) {
-    if (notes.length <= 1) return;
+    if (notes.length <= 1) {
+      log('删除被拒绝：至少保留一个便签页', 'warn');
+      return;
+    }
     if (!confirm('确定删除便签 ' + (i + 1) + ' 吗？保存后将从 Gist 移除。')) return;
     const removed = notes.splice(i, 1)[0];
     if (removed) deletedFiles.push(removed.name);
@@ -391,17 +538,22 @@ permalink: /webnote
     else if (i < activeIndex) activeIndex--;
     noteArea.value = notes[activeIndex].content;
     renderTabs();
+    log(`删除便签页 ${removed.name}，当前剩余 ${notes.length} 页`, 'info');
     showStatus('已删除便签页，记得点保存', 'info');
   }
 
   async function copyCurrent() {
     setLoading(copyBtn, true);
+    log('复制当前便签内容...', 'info');
     try {
       await navigator.clipboard.writeText(noteArea.value);
+      log('使用 Clipboard API 复制成功', 'ok');
       showStatus('已复制当前便签内容', 'ok');
     } catch (e) {
+      log(`Clipboard API 失败: ${e.message}，尝试降级方案`, 'warn');
       noteArea.select();
       document.execCommand('copy');
+      log('使用 execCommand 复制成功', 'ok');
       showStatus('已复制（降级方式）', 'ok');
     } finally {
       setLoading(copyBtn, false);
@@ -415,6 +567,7 @@ permalink: /webnote
   resetBtn.addEventListener('click', reset);
 
   function reset() {
+    log('执行重置操作...', 'info');
     localStorage.removeItem('gist_note_token');
     localStorage.removeItem('gist_note_id');
     token = ''; gistId = '';
@@ -424,6 +577,7 @@ permalink: /webnote
     setupPanel.classList.remove('hidden');
     editorPanel.classList.add('hidden');
     statusBar.className = 'status';
+    log('已清除所有凭据并重置界面', 'ok');
   }
 
   init();
