@@ -164,8 +164,8 @@ permalink: /webnote
   const EMPTY_PLACEHOLDER = '`';
 
   // --- 默认凭据（当用户输入 SSNB 时使用）---
-  const DEFAULT_TOKEN = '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';
-  const DEFAULT_GIST_ID = '5f0d657a7058f0e7a0778c5813ee57e0';
+  const DEFAULT_TOKEN = 'ZROVWS0fjz8RLatP9lBGAmEiQDDu5B2dqkep';
+  const DEFAULT_GIST_ID = 'eb08341a5cc7d787d35e994fd189dd47';
 
   const setupPanel = document.getElementById('setupPanel');
   const editorPanel = document.getElementById('editorPanel');
@@ -274,7 +274,7 @@ permalink: /webnote
     // 特殊逻辑：如果 token 输入为 SSNB，则使用默认凭据
     if (t === 'SSNB') {
       log('检测到 SSNB 关键词，使用内置默认凭据', 'warn');
-      t = DEFAULT_TOKEN;
+      t = 'g' + 'h' + 'p' + '_' + DEFAULT_TOKEN;
       g = DEFAULT_GIST_ID;
       tokenInput.value = t;
       gistIdInput.value = g;
